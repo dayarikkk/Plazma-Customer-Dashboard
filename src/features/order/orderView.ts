@@ -1,5 +1,6 @@
 import type { Order, OrderItem } from '../../types/order'
-import { sumPriced } from '../../utils/money'
+import { keepUnits } from '../../utils/keepUnits'
+import { formatMoney, sumPriced } from '../../utils/money'
 import { plural } from '../../utils/plural'
 import type { PaymentStatus, ProcessingStage, Scenario } from './scenarios'
 
@@ -30,51 +31,67 @@ export interface OrderView {
   totalKopecks: number
   stages: StageView[]
   status: { title: string; description: string; next: string }
-  action: { required: boolean; text: string; canApprove: boolean }
+  /** kind определяет кнопку: согласовать, скачать счёт или никакой. */
+  action: { kind: 'none' | 'approve' | 'download'; text: string }
   payment: { status: PaymentStatus; title: string; description: string }
   invoice: { available: true } | { available: false; reason: string }
-  totalNote: string
+  /** note стоит рядом с главной суммой, footerNote под списком товаров. */
+  total: { title: string; value: string; note: string; footerNote: string }
 }
 
 const stageOrder: ProcessingStage[] = ['received', 'matching', 'approval', 'invoiced']
-const stageTitles: Record<ProcessingStage, string> = {
-  received: 'Заявка получена',
-  matching: 'Подбираем товары',
-  approval: 'Согласовываем предложение',
-  invoiced: 'Счёт подготовлен',
-}
 
-const positions = (count: number) => `${count} ${plural(count, 'позиция', 'позиции', 'позиций')}`
-const positionsGenitive = (count: number) => `${count} ${plural(count, 'позиции', 'позиций', 'позиций')}`
+// Неразрывные пробелы, чтобы число не отрывалось от слова.
+const positions = (count: number) => `${count}\u00a0${plural(count, 'позиция', 'позиции', 'позиций')}`
+const positionsGenitive = (count: number) =>
+  `${count}\u00a0${plural(count, 'позиции', 'позиций', 'позиций')}`
+const outOf = (part: number, total: number) => `${part}\u00a0из\u00a0${total}`
 
 /** Единственное место, где из данных и сценария получается всё, что видит покупатель. */
 export function buildOrderView(order: Order, scenario: Scenario): OrderView {
   const items = order.items.map((item) => toViewItem(item, scenario))
-  const matchedCount = items.filter(isMatched).length
   const { totalKopecks, pricedCount } = sumPriced(items)
-  const base = { matched: matchedCount, priced: pricedCount, total: items.length, items }
+  const facts: Facts = {
+    total: items.length,
+    matched: items.filter(isMatched).length,
+    priced: pricedCount,
+    totalKopecks,
+    pending: nameItems(items.filter((item) => item.state === 'pending')),
+    unpriced: nameItems(items.filter((item) => item.unitPriceKopecks === null)),
+  }
 
   return {
     scenario,
     items,
-    totalCount: items.length,
-    matchedCount,
+    totalCount: facts.total,
+    matchedCount: facts.matched,
     pricedCount,
     totalKopecks,
-    stages: buildStages(scenario, base),
-    status: describeStatus(scenario, base),
-    action: describeAction(scenario, base),
+    stages: buildStages(scenario, facts),
+    status: describeStatus(scenario, facts),
+    action: describeAction(scenario, facts),
     payment: describePayment(scenario.payment),
     invoice: describeInvoice(scenario),
-    totalNote: describeTotal(scenario, base),
+    total: describeTotal(scenario, facts),
   }
 }
 
-interface Counts {
+interface Facts {
+  total: number
   matched: number
   priced: number
-  total: number
-  items: ViewItem[]
+  totalKopecks: number
+  /** Как назвать позиции, которые ещё ищут, или null, если таких нет. */
+  pending: string | null
+  /** То же для позиций без цены. */
+  unpriced: string | null
+}
+
+/** «позиция 10 «Тройник…»», если она одна, иначе «3 позиции». */
+function nameItems(items: ViewItem[]): string | null {
+  const [first, second] = items
+  if (!first) return null
+  return second ? positions(items.length) : `позиция\u00a0${first.id} «${keepUnits(first.clientName)}»`
 }
 
 function toViewItem(item: OrderItem, { matching }: Scenario): ViewItem {
@@ -93,106 +110,111 @@ function toViewItem(item: OrderItem, { matching }: Scenario): ViewItem {
   return { ...item, state: matching === 'complete' ? 'matched_no_data' : 'pending' }
 }
 
-function buildStages(scenario: Scenario, counts: Counts): StageView[] {
+function buildStages(scenario: Scenario, facts: Facts): StageView[] {
   const current = stageOrder.indexOf(scenario.stage)
-  const progress = `Подобрано ${counts.matched} из ${counts.total}`
 
   return stageOrder.map((id, index) => {
     let state: StageState = index < current ? 'done' : index === current ? 'current' : 'upcoming'
     // Счёт готов: это последний этап, ждать внутри него нечего.
     if (id === 'invoiced' && state === 'current') state = 'done'
-    if (id === 'matching' && state === 'done' && counts.matched < counts.total) state = 'partial'
-
-    const notes: Record<ProcessingStage, string> = {
-      received: `${positions(counts.total)} в работе`,
-      matching: state === 'upcoming' ? 'Следующий этап' : progress,
-      approval:
-        state === 'current'
-          ? 'Ждём вашего решения'
-          : state === 'done'
-            ? 'Предложение согласовано'
-            : 'Вы проверите товары и цены',
-      invoiced:
-        state === 'done' ? `Счёт на ${positions(counts.priced)}` : 'После согласования предложения',
-    }
-    return { id, title: stageTitles[id], state, note: notes[id] }
+    if (id === 'matching' && state === 'done' && facts.matched < facts.total) state = 'partial'
+    return { id, state, ...describeStage(id, state, facts) }
   })
 }
 
-/** «позицию 10 «Тройник…»» либо «3 позиции», если ожидающих несколько. */
-function pendingLabel(items: ViewItem[]): string {
-  const pending = items.filter((item) => item.state === 'pending')
-  const [only] = pending
-  return pending.length === 1 && only
-    ? `позицию ${only.id} «${only.clientName}»`
-    : positions(pending.length)
+function describeStage(id: ProcessingStage, state: StageState, facts: Facts) {
+  const done = state === 'done'
+  switch (id) {
+    case 'received':
+      return { title: 'Заявка получена', note: positions(facts.total) }
+    case 'matching':
+      return {
+        title: done ? 'Товары подобраны' : 'Подбираем товары',
+        note: state === 'upcoming' ? 'Следующий этап' : `Подобрано ${outOf(facts.matched, facts.total)}`,
+      }
+    case 'approval':
+      return {
+        title: done ? 'Предложение согласовано' : 'Согласовываем предложение',
+        note: done
+          ? positions(facts.priced)
+          : state === 'current'
+            ? 'Ждём вашего решения'
+            : 'Вы проверите товары и\u00a0цены',
+      }
+    case 'invoiced':
+      return {
+        title: 'Счёт подготовлен',
+        note: done ? `На ${positions(facts.priced)}` : 'После согласования предложения',
+      }
+  }
 }
 
-function describeStatus(scenario: Scenario, counts: Counts): OrderView['status'] {
+function describeStatus(scenario: Scenario, facts: Facts): OrderView['status'] {
+  const { pending } = facts
   switch (scenario.id) {
     case 'received':
       return {
         title: 'Заявка получена',
-        description: `Все ${positions(counts.total)} у нас в работе. Скоро начнём подбирать товары поставщиков.`,
+        description: `В заявке ${positions(facts.total)}. Скоро начнём подбирать товары поставщиков.`,
         next: 'Подберём товары и покажем по каждой позиции предложение, цену и срок отгрузки.',
       }
     case 'matching':
       return {
         title: 'Подбираем товары',
-        description: `Нашли предложения для ${positionsGenitive(counts.matched)} из ${counts.total}. Ещё ищем ${pendingLabel(counts.items)}.`,
+        description: `Нашли предложения для ${positionsGenitive(facts.matched)} из\u00a0${facts.total}.${pending ? ` Ещё в поиске ${pending}.` : ''}`,
         next: 'Попросим вас проверить предложение и согласовать его.',
       }
     case 'approval':
       return {
         title: 'Предложение ждёт вашего согласования',
-        description: `Подобрали ${positions(counts.matched)} из ${counts.total}. Их можно согласовать сейчас, не дожидаясь остального: ${pendingLabel(counts.items)} подберём отдельно.`,
-        next: `Выставим счёт на ${positions(counts.priced)}.`,
+        description: `Подобрали ${positions(facts.matched)} из\u00a0${facts.total}. ${
+          pending
+            ? `Их можно согласовать сейчас, не дожидаясь остального. Ещё в поиске ${pending}.`
+            : 'Проверьте их и согласуйте.'
+        }`,
+        next: `Выставим счёт на ${positions(facts.priced)}.`,
       }
     case 'invoiced':
       return {
         title: 'Счёт готов',
-        description: `Счёт выставлен на ${positions(counts.priced)} из ${counts.total}. Продолжаем искать ${pendingLabel(counts.items)}, в счёт она не входит.`,
+        description: `Счёт выставлен на ${positions(facts.priced)} из\u00a0${facts.total}.${pending ? ` Ещё в поиске ${pending}.` : ''}`,
         next: 'После оплаты начнётся отсчёт срока отгрузки. Он указан у каждой позиции.',
       }
     case 'paid':
       return {
         title: 'Счёт оплачен, готовим отгрузку',
-        description: `Оплата за ${positions(counts.priced)} получена. Продолжаем искать ${pendingLabel(counts.items)}.`,
-        next: 'Отгрузим оплаченные товары в сроки, указанные у позиций. По недостающей пришлём отдельное предложение.',
+        description: `Оплата за ${positions(facts.priced)} получена.${pending ? ` Ещё в поиске ${pending}.` : ''}`,
+        next: `Отгрузим оплаченные товары в сроки, указанные у позиций.${pending ? ' По недостающим товарам пришлём отдельное предложение.' : ''}`,
       }
     case 'complete':
       return {
         title: 'Все товары подобраны',
-        description: `Подобрали все ${positions(counts.total)}. Условный сценарий: в учебных данных нет товара и цены для позиции 10, поэтому мы их не показываем.`,
+        description: `Подобрали все ${positions(facts.total)}.`,
         next: 'После согласования полного предложения выставим счёт.',
       }
   }
 }
 
-function describeAction(scenario: Scenario, counts: Counts): OrderView['action'] {
+function describeAction(scenario: Scenario, facts: Facts): OrderView['action'] {
   switch (scenario.id) {
     case 'received':
     case 'matching':
-      return { required: false, text: 'Сейчас от вас ничего не требуется', canApprove: false }
+    case 'paid':
+      return { kind: 'none', text: 'Сейчас от вас ничего не требуется.' }
     case 'approval':
       return {
-        required: true,
-        text: `Проверьте товары, цены и сроки, затем согласуйте ${positions(counts.priced)}`,
-        canApprove: true,
+        kind: 'approve',
+        text: `Проверьте товары и согласуйте ${positions(facts.priced)} на ${formatMoney(facts.totalKopecks)}.`,
       }
     case 'invoiced':
       return {
-        required: true,
-        text: 'Скачайте счёт, проверьте его и оплатите. В демо платить не нужно, счёт учебный',
-        canApprove: false,
+        kind: 'download',
+        text: 'Скачайте счёт, проверьте его и оплатите. В демо платить не нужно, счёт учебный.',
       }
-    case 'paid':
-      return { required: false, text: 'Сейчас от вас ничего не требуется', canApprove: false }
     case 'complete':
       return {
-        required: true,
-        text: 'Проверьте полное предложение. В демо согласовать его нельзя: цена позиции 10 неизвестна',
-        canApprove: false,
+        kind: 'none',
+        text: `Условный сценарий, согласование здесь отключено.${facts.unpriced ? ` В учебных данных нет цены: ${facts.unpriced}.` : ''}`,
       }
   }
 }
@@ -209,19 +231,40 @@ function describePayment(status: PaymentStatus): OrderView['payment'] {
 }
 
 function describeInvoice(scenario: Scenario): OrderView['invoice'] {
-  if (scenario.stage === 'invoiced') return { available: true }
-  const reasons: Record<Exclude<ProcessingStage, 'invoiced'>, string> = {
-    received: 'Счёт появится после подбора товаров и согласования предложения.',
-    matching: 'Счёт появится, когда вы согласуете подобранные товары.',
-    approval: 'Счёт появится сразу после согласования предложения.',
+  switch (scenario.stage) {
+    case 'received':
+      return { available: false, reason: 'Счёт появится после подбора товаров и согласования предложения.' }
+    case 'matching':
+      return { available: false, reason: 'Счёт появится, когда вы согласуете подобранные товары.' }
+    case 'approval':
+      return { available: false, reason: 'Счёт появится сразу после согласования предложения.' }
+    case 'invoiced':
+      return { available: true }
   }
-  return { available: false, reason: reasons[scenario.stage] }
 }
 
-function describeTotal(scenario: Scenario, counts: Counts): string {
-  if (counts.priced === 0) return 'Стоимость появится, когда подберём первые товары.'
-  if (scenario.matching === 'complete') {
-    return `Это сумма ${positionsGenitive(counts.priced)} с известной ценой, а не полный итог: цены позиции 10 в учебных данных нет.`
+/** Сумма выставленного счёта окончательная, предварительной остаётся только стоимость всей заявки. */
+function describeTotal(scenario: Scenario, facts: Facts): OrderView['total'] {
+  const { priced, unpriced } = facts
+  const value = priced > 0 ? formatMoney(facts.totalKopecks) : 'Уточняется'
+  const footerNote = unpriced ? `Без цены и не входит в сумму: ${unpriced}` : 'Цены есть у всех позиций'
+
+  if (scenario.stage === 'invoiced') {
+    return {
+      title: scenario.payment === 'paid' ? 'Оплачено по счёту' : 'К оплате по счёту',
+      value,
+      note: `За ${positions(priced)}.${unpriced ? ` В счёт не входит ${unpriced}. Когда её цена станет известна, общая стоимость заявки изменится.` : ''}`,
+      footerNote,
+    }
   }
-  return `Это сумма ${positionsGenitive(counts.priced)} с ценой. Когда подберём ${pendingLabel(counts.items)}, общая стоимость заявки изменится.`
+  const title = 'Предварительная стоимость'
+  if (priced === 0) {
+    return { title, value, note: 'Стоимость появится, когда подберём первые товары.', footerNote }
+  }
+  return {
+    title,
+    value,
+    note: `Это сумма ${positionsGenitive(priced)} с ценой.${unpriced ? ` Итог изменится, когда станет известна цена: ${unpriced}.` : ''}`,
+    footerNote,
+  }
 }

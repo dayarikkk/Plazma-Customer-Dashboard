@@ -2,11 +2,12 @@ import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { useMediaQuery } from '../../utils/useMediaQuery'
 import type { OrderView } from '../order/orderView'
-import { filterItems, matchesFilter, type ItemFilter } from './filterItems'
+import { filterItems, groupByShipping, matchesFilter, type ItemFilter } from './filterItems'
 import { ItemCards } from './ItemCards'
 import { ItemsTable } from './ItemsTable'
 import { MatchingProgress } from './MatchingProgress'
 import { PricedTotal } from './PricedTotal'
+import { ShippingSummary } from './ShippingSummary'
 
 const filters: { id: ItemFilter; label: string }[] = [
   { id: 'all', label: 'Все' },
@@ -14,19 +15,31 @@ const filters: { id: ItemFilter; label: string }[] = [
   { id: 'pending', label: 'Ожидают' },
 ]
 
-export function ItemsSection({ view }: { view: OrderView }) {
+interface Props {
+  view: OrderView
+  questionIds: number[]
+  onToggleQuestion?: (id: number) => void
+}
+
+export function ItemsSection({ view, questionIds, onToggleQuestion }: Props) {
   const [filter, setFilter] = useState<ItemFilter>('all')
   const [query, setQuery] = useState('')
+  // undefined: любой срок, null: срок неизвестен
+  const [eta, setEta] = useState<string | null | undefined>()
   const isWide = useMediaQuery('(min-width: 1024px)')
-  const visible = filterItems(view.items, filter, query)
+  const shipping = groupByShipping(view.items)
+  const visible = filterItems(view.items, filter, query).filter(
+    (item) => eta === undefined || item.shippingEta === eta,
+  )
 
   function reset() {
     setFilter('all')
     setQuery('')
+    setEta(undefined)
   }
 
   return (
-    <section aria-labelledby="items-title" className="min-w-0 rounded-xl border border-line bg-white">
+    <section id="items" aria-labelledby="items-title" className="min-w-0 rounded-xl border border-line bg-white">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 p-5 sm:p-7 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
         <div>
           <h2 id="items-title" className="text-xl font-semibold">
@@ -62,12 +75,14 @@ export function ItemsSection({ view }: { view: OrderView }) {
         </div>
       </div>
 
+      {shipping.length > 1 && <ShippingSummary groups={shipping} selected={eta} onSelect={setEta} />}
+
       <p role="status" className="sr-only">
         Показано позиций: {visible.length}
       </p>
       {visible.length === 0 ? (
         <div className="border-t border-line px-5 py-10 text-center">
-          <p>Таких позиций в заявке нет.</p>
+          <p>По этим условиям ничего не нашлось.</p>
           <button
             type="button"
             onClick={reset}
@@ -77,9 +92,9 @@ export function ItemsSection({ view }: { view: OrderView }) {
           </button>
         </div>
       ) : isWide ? (
-        <ItemsTable items={visible} />
+        <ItemsTable items={visible} questionIds={questionIds} onToggleQuestion={onToggleQuestion} />
       ) : (
-        <ItemCards items={visible} />
+        <ItemCards items={visible} questionIds={questionIds} onToggleQuestion={onToggleQuestion} />
       )}
       <PricedTotal view={view} />
     </section>

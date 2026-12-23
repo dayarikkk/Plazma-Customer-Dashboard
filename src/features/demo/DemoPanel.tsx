@@ -19,7 +19,7 @@ export function DemoPanel({ scenario, onChange }: Props) {
     <aside aria-label="Панель демонстрации" className="bg-ink text-white">
       <div className="mx-auto flex max-w-[1240px] flex-col gap-x-6 gap-y-2 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
         <p className="text-sm text-white/85">
-          Панель для проверяющего. Покупатель её не видит и статусы сам не меняет.
+          Панель для проверяющего. В рабочем кабинете её нет.
         </p>
         <div className="flex min-w-0 items-center gap-2 lg:shrink-0">
           <button

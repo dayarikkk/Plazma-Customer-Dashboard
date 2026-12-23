@@ -15,13 +15,6 @@ const markerStyle: Record<StageState, string> = {
   upcoming: 'border-line bg-white text-muted',
 }
 
-const lineStyle: Record<StageState, string> = {
-  done: 'bg-accent',
-  partial: 'bg-accent',
-  current: 'bg-line',
-  upcoming: 'bg-line',
-}
-
 /** На телефоне этапы идут сверху вниз, с планшета слева направо. */
 export function StageTrack({ stages }: { stages: StageView[] }) {
   return (
@@ -39,12 +32,21 @@ export function StageTrack({ stages }: { stages: StageView[] }) {
           {index < stages.length - 1 && (
             <span
               aria-hidden
-              className={`absolute top-7 bottom-0 left-[13px] w-0.5 sm:top-[13px] sm:right-0 sm:bottom-auto sm:left-7 sm:h-0.5 sm:w-auto ${lineStyle[stage.state]}`}
-            />
+              className="absolute top-7 bottom-0 left-[13px] w-0.5 bg-line sm:top-[13px] sm:right-0 sm:bottom-auto sm:left-7 sm:h-0.5 sm:w-auto"
+            >
+              {/* Синяя линия всегда на месте и растягивается, когда этап пройден. */}
+              <span
+                className={`absolute inset-0 origin-top bg-accent transition-transform duration-500 ease-out sm:origin-left ${
+                  stage.state === 'done' || stage.state === 'partial'
+                    ? ''
+                    : 'scale-y-0 sm:scale-x-0 sm:scale-y-100'
+                }`}
+              />
+            </span>
           )}
           <span
             aria-hidden
-            className={`relative grid size-7 shrink-0 place-items-center rounded-full border-2 text-sm font-semibold ${markerStyle[stage.state]}`}
+            className={`relative grid size-7 shrink-0 place-items-center rounded-full border-2 text-sm transition-colors duration-500 font-semibold ${markerStyle[stage.state]}`}
           >
             {stage.state === 'done' ? (
               <Check size={16} strokeWidth={3} />

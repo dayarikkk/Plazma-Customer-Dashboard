@@ -37,7 +37,7 @@ export function PayerDetails({ payer }: { payer: Payer }) {
           ))}
         </dl>
         <p className="mt-4 text-sm text-muted">
-          Плательщик совпадает с покупателем. {payer.note}
+          {payer.note}
         </p>
         <div className="mt-2 -ml-2">
           <CopyButton text={text} label="Скопировать реквизиты" showLabel />

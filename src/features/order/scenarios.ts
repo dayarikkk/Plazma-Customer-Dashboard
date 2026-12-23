@@ -9,11 +9,14 @@ export type PaymentStatus = 'not_issued' | 'awaiting' | 'paid'
  */
 export type Matching = 'none' | 'source' | 'complete'
 
-export interface Scenario {
+/** Оплата возможна только после счёта: другое сочетание не пройдёт проверку типов. */
+type Progress =
+  | { stage: Exclude<ProcessingStage, 'invoiced'>; payment: 'not_issued' }
+  | { stage: 'invoiced'; payment: Exclude<PaymentStatus, 'not_issued'> }
+
+export type Scenario = Progress & {
   id: ScenarioId
   label: string
-  stage: ProcessingStage
-  payment: PaymentStatus
   matching: Matching
 }
 

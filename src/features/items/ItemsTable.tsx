@@ -1,10 +1,19 @@
+import { keepUnits } from '../../utils/keepUnits'
+import { lineTotal } from '../../utils/money'
 import type { ViewItem } from '../order/orderView'
-import { etaOrUnknown, keepUnits, moneyOrUnknown, Offer, StateBadge } from './itemText'
+import { etaOrUnknown, moneyOrUnknown, Offer, QuestionToggle, StateBadge } from './itemText'
 
 const head = 'px-2 py-3 text-left align-bottom text-sm font-normal text-muted'
 const cell = 'px-2 py-4 align-top'
 
-export function ItemsTable({ items }: { items: ViewItem[] }) {
+interface Props {
+  items: ViewItem[]
+  questionIds: number[]
+  /** Есть только на этапе согласования. */
+  onToggleQuestion?: (id: number) => void
+}
+
+export function ItemsTable({ items, questionIds, onToggleQuestion }: Props) {
   return (
     <table className="w-full table-fixed border-t text-[15px] xl:text-base border-line">
       <caption className="sr-only">Позиции заявки и предложения поставщика</caption>
@@ -20,14 +29,30 @@ export function ItemsTable({ items }: { items: ViewItem[] }) {
       </colgroup>
       <thead>
         <tr>
-          <th scope="col" className={`${head} pl-7`}>№</th>
-          <th scope="col" className={head}>Вы запросили</th>
-          <th scope="col" className={`${head} pl-5`}>Мы предлагаем</th>
-          <th scope="col" className={`${head} text-right`}>Кол-во</th>
-          <th scope="col" className={`${head} text-right`}>Цена</th>
-          <th scope="col" className={`${head} text-right`}>Сумма</th>
-          <th scope="col" className={`${head} pl-5`}>Отгрузка</th>
-          <th scope="col" className={`${head} pr-4`}>Подбор</th>
+          <th scope="col" className={`${head} pl-7`}>
+            №
+          </th>
+          <th scope="col" className={head}>
+            Вы запросили
+          </th>
+          <th scope="col" className={`${head} pl-5`}>
+            Мы предлагаем
+          </th>
+          <th scope="col" className={`${head} text-right`}>
+            Кол-во
+          </th>
+          <th scope="col" className={`${head} text-right`}>
+            Цена
+          </th>
+          <th scope="col" className={`${head} text-right`}>
+            Сумма
+          </th>
+          <th scope="col" className={`${head} pl-5`}>
+            Отгрузка
+          </th>
+          <th scope="col" className={`${head} pr-4`}>
+            Подбор
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -44,6 +69,15 @@ export function ItemsTable({ items }: { items: ViewItem[] }) {
             </th>
             <td className={`${cell} pl-5`}>
               <Offer item={item} />
+              {onToggleQuestion && item.state === 'matched' && (
+                <div className="mt-2.5">
+                  <QuestionToggle
+                    item={item}
+                    pressed={questionIds.includes(item.id)}
+                    onToggle={onToggleQuestion}
+                  />
+                </div>
+              )}
             </td>
             <td className={`${cell} text-right whitespace-nowrap tabular-nums`}>
               {item.quantity} {item.unit}
@@ -52,9 +86,11 @@ export function ItemsTable({ items }: { items: ViewItem[] }) {
               {moneyOrUnknown(item.unitPriceKopecks)}
             </td>
             <td className={`${cell} text-right font-medium whitespace-nowrap tabular-nums`}>
-              {moneyOrUnknown(item.lineTotalKopecks)}
+              {moneyOrUnknown(lineTotal(item))}
             </td>
-            <td className={`${cell} pl-5 text-sm leading-snug`}>{etaOrUnknown(item.shippingEta)}</td>
+            <td className={`${cell} pl-5 text-sm leading-snug`}>
+              {etaOrUnknown(item.shippingEta)}
+            </td>
             <td className={`${cell} pr-4`}>
               <StateBadge item={item} />
             </td>

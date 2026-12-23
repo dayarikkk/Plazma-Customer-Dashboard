@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { order } from '../../data/order'
-import { filterItems } from '../../features/items/filterItems'
+import { compareNames } from '../../features/items/compareNames'
+import { filterItems, groupByShipping } from '../../features/items/filterItems'
 import { buildOrderView } from '../../features/order/orderView'
+import { buildQuestionText } from '../../features/order/questionText'
 import {
   defaultScenarioId,
   parseScenarioId,
@@ -104,9 +106,24 @@ describe('сценарии', () => {
   })
 
   it('действие покупателя требуется при согласовании и ожидании оплаты', () => {
-    const required = scenarioIds.filter((id) => view(id).action.required)
-    expect(required).toEqual(['approval', 'invoiced', 'complete'])
-    expect(scenarioIds.filter((id) => view(id).action.canApprove)).toEqual(['approval'])
+    const kinds = scenarioIds.map((id) => view(id).action.kind)
+    expect(kinds).toEqual(['none', 'none', 'approve', 'download', 'none', 'none'])
+  })
+
+  it('сумма счёта не называется предварительной', () => {
+    const titles = scenarioIds.map((id) => view(id).total.title)
+    const estimate = 'Предварительная стоимость'
+    expect(titles).toEqual([estimate, estimate, estimate, 'К оплате по счёту', 'Оплачено по счёту', estimate])
+  })
+
+  it.each(scenarioIds)('%s: тексты не ломаются, если цена есть у всех позиций', (id) => {
+    const items = order.items.map((item) => ({
+      ...item,
+      status: 'matched',
+      unitPriceKopecks: item.unitPriceKopecks ?? 100,
+    }))
+    const texts = JSON.stringify(buildOrderView({ ...order, items }, scenarios[id]))
+    expect(texts).not.toMatch(/в поиске|(?<!\d)0\u00a0позиций|не входит позиция/)
   })
 })
 
@@ -120,8 +137,65 @@ describe('поиск и фильтр', () => {
     expect(filterItems(items, 'all', '45° тройник').map((item) => item.id)).toEqual([5, 10])
   })
 
+  it('Ду и DN при поиске одно и то же', () => {
+    for (const query of ['Ду160', 'ду 160', 'DN160']) {
+      expect(filterItems(items, 'all', query).map((item) => item.id), query).toEqual([8, 10])
+    }
+    expect(filterItems(items, 'all', 'ду110')).toHaveLength(8)
+  })
+
   it('фильтрует по статусу подбора', () => {
     expect(filterItems(items, 'matched', '')).toHaveLength(9)
     expect(filterItems(items, 'pending', '').map((item) => item.id)).toEqual([10])
+  })
+})
+
+describe('отгрузка', () => {
+  it('группы по срокам в сумме дают итог, неизвестный срок в конце', () => {
+    const groups = groupByShipping(view('invoiced').items)
+    expect(groups).toEqual([
+      { eta: '2-3 рабочих дня после оплаты', count: 7, totalKopecks: 6584400 },
+      { eta: '5-7 рабочих дней после оплаты', count: 2, totalKopecks: 6594200 },
+      { eta: null, count: 1, totalKopecks: null },
+    ])
+    expect(groups.reduce((sum, group) => sum + (group.totalKopecks ?? 0), 0)).toBe(order.totalKopecks)
+  })
+})
+
+describe('сверка названий', () => {
+  const none = { different: [], added: [], missing: [] }
+  const expected = {
+    1: { ...none, same: ['Ду110 = DN110', 'SN4', '3 м = 3000 мм'] },
+    2: { ...none, same: ['Ду110 = DN110', 'SN4', '2 м = 2000 мм'] },
+    3: { ...none, same: ['DN110', '45°'] },
+    4: { ...none, same: ['DN110', '87°'] },
+    5: { ...none, same: ['DN110', '45°'] },
+    6: { ...none, same: ['DN110'] },
+    7: { ...none, same: ['DN110'] },
+    8: { ...none, same: ['DN160', '3 м = 3000 мм'], added: ['SN4'] },
+    9: { ...none, same: ['DN110'] },
+  }
+
+  it.each(Object.entries(expected))('позиция %s', (id, result) => {
+    const item = order.items.find((candidate) => candidate.id === Number(id))
+    expect(compareNames(item?.clientName ?? '', item?.supplierName ?? '')).toEqual(result)
+  })
+
+  it('находит расхождение и пропущенный параметр', () => {
+    expect(compareNames('Труба Ду110 SN8, 3 м', 'Труба DN110, 2000 мм')).toEqual({
+      same: ['Ду110 = DN110'],
+      different: ['3 м и 2000 мм'],
+      added: [],
+      missing: ['SN8'],
+    })
+    expect(compareNames('Тройник DN160/110', 'Тройник DN160').different).toEqual(['DN160/110 и DN160'])
+  })
+
+  it('вопрос менеджеру содержит обе версии названия и отличие', () => {
+    const text = buildQuestionText(order.number, view('approval').items.filter((item) => item.id === 8))
+    expect(text).toContain('заявке № 853933')
+    expect(text).toContain('Запрашивали: Труба DN160, 3 м')
+    expect(text).toContain('артикул DEMO-008')
+    expect(text).toContain('В заявке не указывали: SN4.')
   })
 })

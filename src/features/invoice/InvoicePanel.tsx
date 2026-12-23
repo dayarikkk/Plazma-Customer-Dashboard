@@ -1,8 +1,8 @@
-import { Clock, Download, ExternalLink, WalletCards } from 'lucide-react'
+import { Clock, ExternalLink, WalletCards } from 'lucide-react'
 import type { Invoice } from '../../types/order'
-import { formatMoney } from '../../utils/money'
 import type { OrderView } from '../order/orderView'
 import type { PaymentStatus } from '../order/scenarios'
+import { DownloadInvoice, invoiceUrl } from './DownloadInvoice'
 
 const paymentStyle: Record<PaymentStatus, string> = {
   not_issued: 'bg-ground text-muted',
@@ -11,8 +11,7 @@ const paymentStyle: Record<PaymentStatus, string> = {
 }
 
 export function InvoicePanel({ view, invoice }: { view: OrderView; invoice: Invoice }) {
-  const { payment } = view
-  const url = `${import.meta.env.BASE_URL}documents/${invoice.filename}`
+  const { payment, total } = view
 
   return (
     <section
@@ -20,11 +19,11 @@ export function InvoicePanel({ view, invoice }: { view: OrderView; invoice: Invo
       className="flex min-w-0 flex-col divide-y divide-line rounded-xl border border-line bg-white"
     >
       <div className="p-5 sm:p-6">
-        <h2 className="text-muted">Предварительная стоимость</h2>
+        <h2 className="text-muted">{total.title}</h2>
         <p data-testid="total" className="mt-1 text-[2rem] leading-tight font-semibold tabular-nums">
-          {view.pricedCount > 0 ? formatMoney(view.totalKopecks) : 'Уточняется'}
+          {total.value}
         </p>
-        <p className="mt-2 text-sm leading-relaxed text-muted">{view.totalNote}</p>
+        <p className="mt-2 text-sm leading-relaxed text-muted">{total.note}</p>
       </div>
 
       <div data-testid="payment" className="p-5 sm:px-6 sm:py-5">
@@ -42,16 +41,11 @@ export function InvoicePanel({ view, invoice }: { view: OrderView; invoice: Invo
         {view.invoice.available ? (
           <>
             <h2 className="font-medium">Счёт {invoice.number}</h2>
+            <div className="mt-3">
+              <DownloadInvoice invoice={invoice} look={view.action.kind === 'download' ? 'secondary' : 'primary'} />
+            </div>
             <a
-              href={url}
-              download={`${invoice.number}.pdf`}
-              className="mt-3 flex min-h-12 items-center justify-center gap-2 rounded-md bg-accent px-4 font-medium text-white transition-colors hover:bg-accent-dark active:bg-ink"
-            >
-              <Download aria-hidden size={20} />
-              Скачать счёт PDF
-            </a>
-            <a
-              href={url}
+              href={invoiceUrl(invoice)}
               target="_blank"
               rel="noreferrer"
               className="mt-1 flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-accent transition-colors hover:bg-accent-soft active:bg-line"

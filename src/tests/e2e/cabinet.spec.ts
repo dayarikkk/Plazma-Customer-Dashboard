@@ -20,6 +20,8 @@ const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 const pdfHash = sha256(readFileSync('public/documents/invoice-demo.pdf'))
 
 const open = (page: Page, scenario?: string) => page.goto(scenario ? `/?scenario=${scenario}` : '/')
+// Ссылка на счёт есть и в главном действии, и в карточке счёта.
+const downloadLink = (page: Page) => page.getByRole('link', { name: 'Скачать счёт PDF' })
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 
 test('главный экран: статус, 10 позиций, итог и реквизиты', async ({ page }) => {
@@ -51,7 +53,7 @@ for (const width of [390, 1440]) {
 test('скачивается исходный PDF', async ({ page }) => {
   await open(page)
   const downloading = page.waitForEvent('download')
-  await page.getByRole('link', { name: 'Скачать счёт PDF' }).click()
+  await page.getByTestId('buyer-action').getByRole('link', { name: 'Скачать счёт PDF' }).click()
   const download = await downloading
   expect(download.suggestedFilename()).toBe('DEMO-853933.pdf')
   expect(sha256(readFileSync(await download.path()))).toBe(pdfHash)
@@ -66,19 +68,18 @@ test('PDF открывается по прямой ссылке', async ({ reque
 test('переключатель проходит все сценарии, счёт доступен только после согласования', async ({ page }) => {
   await open(page, 'received')
   const next = page.getByRole('button', { name: 'Следующий сценарий' })
-  const invoice = page.getByRole('link', { name: 'Скачать счёт PDF' })
   const expected = [
     ['Заявка получена', 'Счёт ещё не выставлен', 0],
     ['Подбираем товары', 'Счёт ещё не выставлен', 0],
     ['Предложение ждёт вашего согласования', 'Счёт ещё не выставлен', 0],
-    ['Счёт готов', 'Ожидает оплаты', 1],
+    ['Счёт готов', 'Ожидает оплаты', 2],
     ['Счёт оплачен, готовим отгрузку', 'Оплачено', 1],
     ['Все товары подобраны', 'Счёт ещё не выставлен', 0],
   ] as const
   for (const [index, [title, payment, invoices]] of expected.entries()) {
     await expect(heading(page)).toHaveText(title)
     await expect(page.getByTestId('payment')).toContainText(payment)
-    await expect(invoice).toHaveCount(invoices)
+    await expect(downloadLink(page)).toHaveCount(invoices)
     if (index < expected.length - 1) await next.click()
   }
   await expect(next).toBeDisabled()
@@ -105,7 +106,45 @@ test('покупатель согласует предложение с клав
   await page.keyboard.press('Enter')
   await expect(heading(page)).toHaveText('Счёт готов')
   await expect(heading(page)).toBeFocused()
-  await expect(page.getByRole('link', { name: 'Скачать счёт PDF' })).toBeVisible()
+  await expect(page.getByTestId('buyer-action')).toContainText('Предложение согласовано')
+  await expect(page.getByTestId('buyer-action').getByRole('link', { name: 'Скачать счёт PDF' })).toBeVisible()
+})
+
+test('сверка названий: совпадения и параметр, которого не было в заявке', async ({ page }) => {
+  await open(page)
+  const items = page.getByTestId('item')
+  await expect(items.nth(0)).toContainText('Совпадает: Ду110 = DN110, SN4, 3 м = 3000 мм')
+  await expect(items.nth(7)).toContainText('В заявке не указано: SN4')
+  await expect(page.getByText('В заявке не указано')).toHaveCount(1)
+})
+
+test('вопрос по позиции: сообщение копируется, согласование ждёт', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await open(page, 'approval')
+  const approve = page.getByRole('button', { name: 'Согласовать предложение' })
+  const question = page.getByRole('button', { name: 'Есть вопрос по позиции 8' })
+  await expect(page.getByRole('button', { name: /^Есть вопрос/ })).toHaveCount(9)
+  await question.click()
+  await expect(question).toHaveAttribute('aria-pressed', 'true')
+  await expect(approve).toHaveCount(0)
+  await page.getByRole('link', { name: 'Открыть сообщение' }).click()
+  await expect(page.getByRole('region', { name: 'Сообщение менеджеру' })).toBeInViewport()
+  await page.getByRole('button', { name: 'Скопировать сообщение' }).click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('В заявке не указывали: SN4.')
+  await question.click()
+  await expect(approve).toBeVisible()
+})
+
+test('сводка по отгрузке фильтрует список, повторное нажатие возвращает все', async ({ page }) => {
+  await open(page)
+  const group = page.getByRole('button', { name: /^5-7 рабочих дней/ })
+  await expect(group).toContainText(/2 позиции на 65\s942\s₽/)
+  await group.click()
+  await expect(page.getByTestId('item')).toHaveCount(2)
+  await group.click()
+  await expect(page.getByTestId('item')).toHaveCount(10)
 })
 
 test('поиск, фильтр и сброс не меняют итог', async ({ page }) => {
@@ -138,6 +177,7 @@ for (const width of widths) {
       await open(page, scenario)
       await expect(page.getByTestId('item')).toHaveCount(10)
       await page.getByText('Покупатель и плательщик').click()
+      if (scenario === 'approval') await page.getByRole('button', { name: 'Есть вопрос по позиции 8' }).click()
 
       const overflow = await page.evaluate(() => {
         const limit = document.documentElement.clientWidth
